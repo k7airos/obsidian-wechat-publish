@@ -180,7 +180,7 @@ export class ZzhubPanelView extends ItemView {
       }
     }
     if (this.refreshBtn) {
-      this.refreshBtn.disabled = !cliOk || running;
+      this.refreshBtn.disabled = running;
     }
 
     if (!this.heroCard) return;

@@ -194,6 +194,13 @@ export function isTaskComplete(task: AgentTaskShape | null | undefined): boolean
   return false;
 }
 
+export const ALLOWED_CLI_ACTIONS = new Set([
+  "prepare",
+  "prepare-finalize",
+  "render",
+  "publish",
+]);
+
 /** 是否插件可自动处理（含自动点「审核通过」） */
 export function canAutoAdvance(
   next: TaskNextAction | undefined,
@@ -201,7 +208,7 @@ export function canAutoAdvance(
 ): "cli" | "auto-review" | "stop" {
   if (!next) return "stop";
   if (next.action === "complete" || next.executor === "complete") return "stop";
-  if (next.executor === "cli" && next.command) return "cli";
+  if (next.executor === "cli" && ALLOWED_CLI_ACTIONS.has(next.action)) return "cli";
   if (
     opts.autoReviewPass &&
     (next.action === "review-content" || next.action === "review")

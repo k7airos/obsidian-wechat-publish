@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 import { accessSync, constants } from "fs";
 import { homedir } from "os";
-import { delimiter, join } from "path";
+import { delimiter, isAbsolute, join } from "path";
 
 import type { CliResult, ZzhubSettings } from "./types";
 
@@ -49,7 +49,7 @@ export function resolveCliPath(settings: ZzhubSettings): string {
     "zzp",
   ];
   for (const c of candidates) {
-    if (c.includes("/") && existsExecutable(c)) {
+    if (isAbsolute(c) && existsExecutable(c)) {
       return c;
     }
   }
@@ -66,7 +66,7 @@ export interface CliProbe {
 /** 探测 CLI 是否可用（能执行 --help）。 */
 export async function probeCli(settings: ZzhubSettings): Promise<CliProbe> {
   const path = resolveCliPath(settings);
-  if (path.includes("/") && !existsExecutable(path)) {
+  if (isAbsolute(path) && !existsExecutable(path)) {
     return {
       ok: false,
       path,
@@ -94,8 +94,8 @@ export async function probeCli(settings: ZzhubSettings): Promise<CliProbe> {
 
 /** 推荐的本机安装命令（优先 bun，与当前环境一致）。 */
 export const INSTALL_COMMANDS = {
-  bun: "bun add -g @zzclub/pipeline",
-  npm: "npm install -g @zzclub/pipeline",
+  bun: "bun add -g @akairos/pipeline",
+  npm: "npm install -g @akairos/pipeline",
   note: "安装后请确保 ~/.bun/bin 或全局 npm bin 在 PATH 中，或在插件设置里填写绝对路径。",
   /** 先装 bun（无 bun/npm 时） */
   bunRuntimeMac: "curl -fsSL https://bun.sh/install | bash",
@@ -113,25 +113,25 @@ export async function detectPackageManager(settings: ZzhubSettings): Promise<{
   const home = homedir();
   const bunCandidates = [join(home, ".bun", "bin", "bun"), "bun"];
   for (const b of bunCandidates) {
-    if (b.includes("/") && !existsExecutable(b)) continue;
+    if (isAbsolute(b) && !existsExecutable(b)) continue;
     const ok = await runShell(b, ["--version"], env, 8_000);
     if (ok.ok || /\d+\.\d+/.test(ok.combined)) {
-      return { manager: "bun", path: b.includes("/") ? b : "bun" };
+      return { manager: "bun", path: isAbsolute(b) ? b : "bun" };
     }
   }
   const npmCandidates = ["/opt/homebrew/bin/npm", "/usr/local/bin/npm", "npm"];
   for (const n of npmCandidates) {
-    if (n.includes("/") && !existsExecutable(n)) continue;
+    if (isAbsolute(n) && !existsExecutable(n)) continue;
     const ok = await runShell(n, ["--version"], env, 8_000);
     if (ok.ok || /\d+\.\d+/.test(ok.combined)) {
-      return { manager: "npm", path: n.includes("/") ? n : "npm" };
+      return { manager: "npm", path: isAbsolute(n) ? n : "npm" };
     }
   }
   return { manager: null, path: "" };
 }
 
 /**
- * 自动安装 @zzclub/pipeline 到全局。
+ * 自动安装 @akairos/pipeline 到全局。
  * 优先 bun，其次 npm。需要本机已装对应包管理器与网络。
  */
 export async function installPipelineCli(
@@ -150,14 +150,14 @@ export async function installPipelineCli(
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: buildPath(settings) };
   const args =
     manager === "bun"
-      ? ["add", "-g", "@zzclub/pipeline"]
-      : ["install", "-g", "@zzclub/pipeline"];
+      ? ["add", "-g", "@akairos/pipeline"]
+      : ["install", "-g", "@akairos/pipeline"];
   const command = `${path} ${args.join(" ")}`;
   onLog?.(`执行：${command}`);
 
   const result = await runShell(path, args, env, 300_000, onLog);
   return {
-    ok: result.ok || /zzhub-pipeline|@zzclub\/pipeline/.test(result.combined),
+    ok: result.ok,
     command,
     output: result.combined.slice(0, 4000),
   };
@@ -299,95 +299,6 @@ export function runCli(
       });
     });
   });
-}
-
-/**
- * Run a suggested command string from next_action.command.
- * Replaces leading zzhub-pipeline / zzp with the configured binary.
- */
-export function runSuggestedCommand(
-  settings: ZzhubSettings,
-  command: string,
-  options?: { timeoutMs?: number },
-): Promise<CliResult> {
-  const cli = resolveCliPath(settings);
-  const trimmed = command.trim();
-  // Prefer argv-style rewrite to keep quoting from the CLI intact via shell.
-  const rewritten = trimmed.replace(/^(zzhub-pipeline|zzp)\b/, shellQuote(cli));
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    PATH: buildPath(settings),
-  };
-  if (settings.workspaceRoot.trim()) {
-    env.ZZHUB_PIPELINE_WORKSPACE_ROOT = settings.workspaceRoot.trim();
-  }
-
-  return new Promise((resolve) => {
-    const child = spawn(rewritten, {
-      env,
-      cwd: settings.workspaceRoot.trim() || undefined,
-      shell: true,
-    });
-
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-
-    const timer =
-      options?.timeoutMs && options.timeoutMs > 0
-        ? setTimeout(() => {
-            if (!settled) {
-              child.kill("SIGTERM");
-              settled = true;
-              resolve({
-                ok: false,
-                code: null,
-                stdout,
-                stderr: stderr + `\n[timeout after ${options.timeoutMs}ms]`,
-                combined: (stdout + "\n" + stderr).trim(),
-              });
-            }
-          }, options.timeoutMs)
-        : null;
-
-    child.stdout?.on("data", (chunk: Buffer | string) => {
-      stdout += chunk.toString();
-    });
-    child.stderr?.on("data", (chunk: Buffer | string) => {
-      stderr += chunk.toString();
-    });
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({
-        ok: false,
-        code: null,
-        stdout,
-        stderr: `${stderr}\n${err.message}`.trim(),
-        combined: `${stdout}\n${stderr}\n${err.message}`.trim(),
-      });
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({
-        ok: code === 0,
-        code,
-        stdout,
-        stderr,
-        combined: [stdout, stderr].filter(Boolean).join("\n").trim(),
-      });
-    });
-  });
-}
-
-function shellQuote(value: string): string {
-  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) {
-    return value;
-  }
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 export function workspaceArgs(settings: ZzhubSettings): string[] {

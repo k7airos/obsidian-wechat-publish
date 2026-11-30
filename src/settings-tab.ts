@@ -58,7 +58,7 @@ export class ZzhubSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("自动安装发布工具")
       .setDesc(
-        `使用本机 bun 或 npm 全局安装 @zzclub/pipeline。等价于：${INSTALL_COMMANDS.bun}`,
+        `使用本机 bun 或 npm 全局安装 @akairos/pipeline。等价于：${INSTALL_COMMANDS.bun}`,
       )
       .addButton((btn) =>
         btn
@@ -140,19 +140,6 @@ export class ZzhubSettingTab extends PluginSettingTab {
 
     // —— 发布默认 ——
     containerEl.createEl("h3", { text: "发布默认" });
-
-    new Setting(containerEl)
-      .setName("发布目标")
-      .setDesc("一般填 wechat（微信公众号）。")
-      .addText((text) =>
-        text
-          .setPlaceholder("wechat")
-          .setValue(this.plugin.settings.defaultTargets)
-          .onChange(async (value) => {
-            this.plugin.settings.defaultTargets = value.trim() || "wechat";
-            await this.plugin.saveSettings();
-          }),
-      );
 
     new Setting(containerEl)
       .setName("正文怎么处理")
@@ -244,8 +231,8 @@ export class ZzhubSettingTab extends PluginSettingTab {
     try {
       this.snapshot = await loadPipelineWxSnapshot(this.plugin.settings);
       if (this.snapshot.ok) {
-        // 推入插件缓存，面板同步用 name
-        await this.plugin.refreshPipelineAccounts();
+        // 推入插件缓存，面板同步用 name，不再重复 spawn CLI
+        this.plugin.setPipelineAccounts(this.snapshot.accounts, this.snapshot.defaultAccount);
       }
       this.renderAccounts();
     } catch (e) {
@@ -288,9 +275,6 @@ export class ZzhubSettingTab extends PluginSettingTab {
       });
       return;
     }
-
-    // 同步到插件缓存，面板立即可用
-    void this.plugin.refreshPipelineAccounts();
 
     const nameOpts = { accounts: snap.accounts };
 

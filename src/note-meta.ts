@@ -34,10 +34,11 @@ export function getNoteRecord(
   return rec;
 }
 
-/** 从 pipeline statePath 抽出帖子目录名 */
+/** 从 pipeline statePath 抽出帖子目录名（兼容 posts/{date-slug}/workflow-state.json） */
 export function folderFromStatePath(statePath?: string): string | null {
   if (!statePath) return null;
-  const m = statePath.match(/[/\\]posts[/\\][^/\\]+[/\\]([^/\\]+)[/\\]/);
+  const m = statePath.match(/[/\\]posts[/\\]([^/\\]+)[/\\]workflow-state\.json$/i)
+    ?? statePath.match(/[/\\]posts[/\\]([^/\\]+)[/\\]/);
   return m?.[1] ?? null;
 }
 
@@ -58,15 +59,6 @@ export function isRecordBelongsToNote(path: string, rec: NotePublishRecord): boo
     const b = norm(base);
     // 目录名与文件名毫无包含关系 → 脏数据
     if (!f.includes(b) && !b.includes(f) && f !== b) {
-      return false;
-    }
-  }
-
-  // 若缓存了 title 且是别的测试文，也剔除（弱校验）
-  if (rec.title && rec.title !== base) {
-    const t = rec.title.toLowerCase();
-    const b = base.toLowerCase();
-    if (!t.includes(b) && !b.includes(t) && rec.statePath?.includes("test-ob-zzhub")) {
       return false;
     }
   }

@@ -1,12 +1,12 @@
 /**
- * 读取 / 更新 zzhub-pipeline 配置（多账号等），供设置页与面板展示。
+ * 读取 zzhub-pipeline 配置（多账号等），供设置页与面板展示。
  * 显示名优先用 config 里的 accounts.<id>.name。
  */
 
 import { join } from "path";
 import { homedir } from "os";
 
-import { parseJsonFromOutput, runCli, type CliResult } from "./cli";
+import { parseJsonFromOutput, runCli } from "./cli";
 import type { ZzhubSettings } from "./types";
 
 export interface PipelineWxAccount {
@@ -26,12 +26,11 @@ export interface PipelineWxSnapshot {
   defaultAccount: string;
   accounts: PipelineWxAccount[];
   workspaceRoot: string;
-  raw: Record<string, unknown> | null;
 }
 
 /**
  * 解析账号展示名。
- * 优先级：pipeline 的 name → 插件本地覆盖 → 配置键本身
+ * 优先级：插件本地覆盖 → pipeline 的 name → 配置键本身
  */
 export function accountDisplayName(
   key: string | null | undefined,
@@ -71,7 +70,6 @@ export async function loadPipelineWxSnapshot(
       defaultAccount: settings.defaultAccount || "default",
       accounts: [],
       workspaceRoot: settings.workspaceRoot || "",
-      raw: null,
     };
   }
 
@@ -113,7 +111,6 @@ export async function loadPipelineWxSnapshot(
       defaultAccount,
       accounts,
       workspaceRoot,
-      raw,
     };
   } catch (e) {
     return {
@@ -122,34 +119,8 @@ export async function loadPipelineWxSnapshot(
       defaultAccount: settings.defaultAccount || "default",
       accounts: [],
       workspaceRoot: settings.workspaceRoot || "",
-      raw: null,
     };
   }
-}
-
-/** 将插件默认账号写回 pipeline 配置 */
-export async function setPipelineDefaultAccount(
-  settings: ZzhubSettings,
-  accountKey: string,
-): Promise<CliResult> {
-  return runCli(
-    settings,
-    ["config", "--key", "wx.defaultAccount", "--value", accountKey],
-    { timeoutMs: 15_000 },
-  );
-}
-
-/** 写回账号显示名到 pipeline */
-export async function setPipelineAccountName(
-  settings: ZzhubSettings,
-  accountKey: string,
-  displayName: string,
-): Promise<CliResult> {
-  return runCli(
-    settings,
-    ["config", "--key", `wx.accounts.${accountKey}.name`, "--value", displayName],
-    { timeoutMs: 15_000 },
-  );
 }
 
 /** 配置文件可能路径（仅展示用） */

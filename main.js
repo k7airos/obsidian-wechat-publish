@@ -68,7 +68,7 @@ function resolveCliPath(settings) {
     "zzp"
   ];
   for (const c of candidates) {
-    if (c.includes("/") && existsExecutable(c)) {
+    if ((0, import_path.isAbsolute)(c) && existsExecutable(c)) {
       return c;
     }
   }
@@ -76,7 +76,7 @@ function resolveCliPath(settings) {
 }
 async function probeCli(settings) {
   const path = resolveCliPath(settings);
-  if (path.includes("/") && !existsExecutable(path)) {
+  if ((0, import_path.isAbsolute)(path) && !existsExecutable(path)) {
     return {
       ok: false,
       path,
@@ -102,8 +102,8 @@ async function probeCli(settings) {
   };
 }
 var INSTALL_COMMANDS = {
-  bun: "bun add -g @zzclub/pipeline",
-  npm: "npm install -g @zzclub/pipeline",
+  bun: "bun add -g @akairos/pipeline",
+  npm: "npm install -g @akairos/pipeline",
   note: "\u5B89\u88C5\u540E\u8BF7\u786E\u4FDD ~/.bun/bin \u6216\u5168\u5C40 npm bin \u5728 PATH \u4E2D\uFF0C\u6216\u5728\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u586B\u5199\u7EDD\u5BF9\u8DEF\u5F84\u3002",
   /** 先装 bun（无 bun/npm 时） */
   bunRuntimeMac: "curl -fsSL https://bun.sh/install | bash",
@@ -114,18 +114,18 @@ async function detectPackageManager(settings) {
   const home = (0, import_os.homedir)();
   const bunCandidates = [(0, import_path.join)(home, ".bun", "bin", "bun"), "bun"];
   for (const b of bunCandidates) {
-    if (b.includes("/") && !existsExecutable(b)) continue;
+    if ((0, import_path.isAbsolute)(b) && !existsExecutable(b)) continue;
     const ok = await runShell(b, ["--version"], env, 8e3);
     if (ok.ok || /\d+\.\d+/.test(ok.combined)) {
-      return { manager: "bun", path: b.includes("/") ? b : "bun" };
+      return { manager: "bun", path: (0, import_path.isAbsolute)(b) ? b : "bun" };
     }
   }
   const npmCandidates = ["/opt/homebrew/bin/npm", "/usr/local/bin/npm", "npm"];
   for (const n of npmCandidates) {
-    if (n.includes("/") && !existsExecutable(n)) continue;
+    if ((0, import_path.isAbsolute)(n) && !existsExecutable(n)) continue;
     const ok = await runShell(n, ["--version"], env, 8e3);
     if (ok.ok || /\d+\.\d+/.test(ok.combined)) {
-      return { manager: "npm", path: n.includes("/") ? n : "npm" };
+      return { manager: "npm", path: (0, import_path.isAbsolute)(n) ? n : "npm" };
     }
   }
   return { manager: null, path: "" };
@@ -140,12 +140,12 @@ async function installPipelineCli(settings, onLog) {
     };
   }
   const env = { ...process.env, PATH: buildPath(settings) };
-  const args = manager === "bun" ? ["add", "-g", "@zzclub/pipeline"] : ["install", "-g", "@zzclub/pipeline"];
+  const args = manager === "bun" ? ["add", "-g", "@akairos/pipeline"] : ["install", "-g", "@akairos/pipeline"];
   const command = `${path} ${args.join(" ")}`;
   onLog?.(`\u6267\u884C\uFF1A${command}`);
   const result = await runShell(path, args, env, 3e5, onLog);
   return {
-    ok: result.ok || /zzhub-pipeline|@zzclub\/pipeline/.test(result.combined),
+    ok: result.ok,
     command,
     output: result.combined.slice(0, 4e3)
   };
@@ -274,81 +274,6 @@ ${err.message}`.trim()
     });
   });
 }
-function runSuggestedCommand(settings, command, options) {
-  const cli = resolveCliPath(settings);
-  const trimmed = command.trim();
-  const rewritten = trimmed.replace(/^(zzhub-pipeline|zzp)\b/, shellQuote(cli));
-  const env = {
-    ...process.env,
-    PATH: buildPath(settings)
-  };
-  if (settings.workspaceRoot.trim()) {
-    env.ZZHUB_PIPELINE_WORKSPACE_ROOT = settings.workspaceRoot.trim();
-  }
-  return new Promise((resolve) => {
-    const child = (0, import_child_process.spawn)(rewritten, {
-      env,
-      cwd: settings.workspaceRoot.trim() || void 0,
-      shell: true
-    });
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const timer = options?.timeoutMs && options.timeoutMs > 0 ? setTimeout(() => {
-      if (!settled) {
-        child.kill("SIGTERM");
-        settled = true;
-        resolve({
-          ok: false,
-          code: null,
-          stdout,
-          stderr: stderr + `
-[timeout after ${options.timeoutMs}ms]`,
-          combined: (stdout + "\n" + stderr).trim()
-        });
-      }
-    }, options.timeoutMs) : null;
-    child.stdout?.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr?.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({
-        ok: false,
-        code: null,
-        stdout,
-        stderr: `${stderr}
-${err.message}`.trim(),
-        combined: `${stdout}
-${stderr}
-${err.message}`.trim()
-      });
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({
-        ok: code === 0,
-        code,
-        stdout,
-        stderr,
-        combined: [stdout, stderr].filter(Boolean).join("\n").trim()
-      });
-    });
-  });
-}
-function shellQuote(value) {
-  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) {
-    return value;
-  }
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
 function workspaceArgs(settings) {
   const ws = settings.workspaceRoot.trim();
   return ws ? ["--workspace", ws] : [];
@@ -374,25 +299,36 @@ var import_promises = require("fs/promises");
 var import_os2 = require("os");
 var import_path2 = require("path");
 function buildWorkflowHandoffPayload(settings, draft) {
+  const workflowHandoff = {
+    mode: "new",
+    content_form: draft.contentForm ?? "article",
+    body_path: draft.bodyPath,
+    target_account: draft.account || settings.defaultAccount || "default",
+    title: draft.title,
+    user_intent_text: draft.intentText,
+    authoring_policy: draft.authoringPolicy ?? settings.authoringPolicy,
+    review_policy: draft.reviewPolicy ?? settings.reviewPolicy,
+    research_policy: "skip"
+  };
+  const existingDraftId = draft.existingDraftMediaId?.trim();
+  if (existingDraftId) {
+    workflowHandoff.existing_draft_media_id = existingDraftId;
+  }
   return {
-    workflow_handoff: {
-      mode: "new",
-      content_form: draft.contentForm ?? "article",
-      body_path: draft.bodyPath,
-      target_account: draft.account || settings.defaultAccount || "default",
-      title: draft.title,
-      user_intent_text: draft.intentText,
-      authoring_policy: draft.authoringPolicy ?? settings.authoringPolicy,
-      review_policy: draft.reviewPolicy ?? settings.reviewPolicy,
-      research_policy: "skip"
-    }
+    workflow_handoff: workflowHandoff
   };
 }
 async function writeHandoffFile(payload) {
   const dir = await (0, import_promises.mkdtemp)((0, import_path2.join)((0, import_os2.tmpdir)(), "zzhub-ob-"));
   const file = (0, import_path2.join)(dir, "handoff.json");
-  await (0, import_promises.writeFile)(file, JSON.stringify(payload, null, 2), "utf8");
-  return file;
+  await (0, import_promises.writeFile)(file, JSON.stringify(payload, null, 2), {
+    encoding: "utf8",
+    mode: 384
+  });
+  return { dir, file };
+}
+async function removeHandoffDir(dir) {
+  await (0, import_promises.rm)(dir, { recursive: true, force: true });
 }
 function resolveNoteTitle(frontmatter, _body, basename) {
   const fm = frontmatter ?? {};
@@ -469,10 +405,16 @@ function isTaskComplete(task) {
   }
   return false;
 }
+var ALLOWED_CLI_ACTIONS = /* @__PURE__ */ new Set([
+  "prepare",
+  "prepare-finalize",
+  "render",
+  "publish"
+]);
 function canAutoAdvance(next, opts) {
   if (!next) return "stop";
   if (next.action === "complete" || next.executor === "complete") return "stop";
-  if (next.executor === "cli" && next.command) return "cli";
+  if (next.executor === "cli" && ALLOWED_CLI_ACTIONS.has(next.action)) return "cli";
   if (opts.autoReviewPass && (next.action === "review-content" || next.action === "review")) {
     return "auto-review";
   }
@@ -508,7 +450,7 @@ function getNoteRecord(notes, path) {
 }
 function folderFromStatePath(statePath) {
   if (!statePath) return null;
-  const m = statePath.match(/[/\\]posts[/\\][^/\\]+[/\\]([^/\\]+)[/\\]/);
+  const m = statePath.match(/[/\\]posts[/\\]([^/\\]+)[/\\]workflow-state\.json$/i) ?? statePath.match(/[/\\]posts[/\\]([^/\\]+)[/\\]/);
   return m?.[1] ?? null;
 }
 function isRecordBelongsToNote(path, rec) {
@@ -521,13 +463,6 @@ function isRecordBelongsToNote(path, rec) {
     const f = norm(folder);
     const b = norm(base);
     if (!f.includes(b) && !b.includes(f) && f !== b) {
-      return false;
-    }
-  }
-  if (rec.title && rec.title !== base) {
-    const t = rec.title.toLowerCase();
-    const b = base.toLowerCase();
-    if (!t.includes(b) && !b.includes(t) && rec.statePath?.includes("test-ob-zzhub")) {
       return false;
     }
   }
@@ -632,8 +567,7 @@ async function loadPipelineWxSnapshot(settings) {
       error: result.stderr || result.combined || "\u65E0\u6CD5\u8BFB\u53D6 pipeline \u914D\u7F6E",
       defaultAccount: settings.defaultAccount || "default",
       accounts: [],
-      workspaceRoot: settings.workspaceRoot || "",
-      raw: null
+      workspaceRoot: settings.workspaceRoot || ""
     };
   }
   try {
@@ -669,8 +603,7 @@ async function loadPipelineWxSnapshot(settings) {
       error: "",
       defaultAccount,
       accounts,
-      workspaceRoot,
-      raw
+      workspaceRoot
     };
   } catch (e) {
     return {
@@ -678,8 +611,7 @@ async function loadPipelineWxSnapshot(settings) {
       error: e instanceof Error ? e.message : String(e),
       defaultAccount: settings.defaultAccount || "default",
       accounts: [],
-      workspaceRoot: settings.workspaceRoot || "",
-      raw: null
+      workspaceRoot: settings.workspaceRoot || ""
     };
   }
 }
@@ -725,7 +657,7 @@ var ZzhubSettingTab = class extends import_obsidian.PluginSettingTab {
       })
     );
     new import_obsidian.Setting(containerEl).setName("\u81EA\u52A8\u5B89\u88C5\u53D1\u5E03\u5DE5\u5177").setDesc(
-      `\u4F7F\u7528\u672C\u673A bun \u6216 npm \u5168\u5C40\u5B89\u88C5 @zzclub/pipeline\u3002\u7B49\u4EF7\u4E8E\uFF1A${INSTALL_COMMANDS.bun}`
+      `\u4F7F\u7528\u672C\u673A bun \u6216 npm \u5168\u5C40\u5B89\u88C5 @akairos/pipeline\u3002\u7B49\u4EF7\u4E8E\uFF1A${INSTALL_COMMANDS.bun}`
     ).addButton(
       (btn) => btn.setButtonText("\u4E00\u952E\u5B89\u88C5").setCta().onClick(async () => {
         btn.setDisabled(true);
@@ -791,12 +723,6 @@ var ZzhubSettingTab = class extends import_obsidian.PluginSettingTab {
       })
     );
     containerEl.createEl("h3", { text: "\u53D1\u5E03\u9ED8\u8BA4" });
-    new import_obsidian.Setting(containerEl).setName("\u53D1\u5E03\u76EE\u6807").setDesc("\u4E00\u822C\u586B wechat\uFF08\u5FAE\u4FE1\u516C\u4F17\u53F7\uFF09\u3002").addText(
-      (text) => text.setPlaceholder("wechat").setValue(this.plugin.settings.defaultTargets).onChange(async (value) => {
-        this.plugin.settings.defaultTargets = value.trim() || "wechat";
-        await this.plugin.saveSettings();
-      })
-    );
     new import_obsidian.Setting(containerEl).setName("\u6B63\u6587\u600E\u4E48\u5904\u7406").setDesc("\u63A8\u8350\u300C\u76F4\u63A5\u7528\u7B14\u8BB0\u6B63\u6587\u300D\u3002").addDropdown(
       (dd) => dd.addOption("format_only", "\u76F4\u63A5\u7528\u7B14\u8BB0\u6B63\u6587\uFF08\u63A8\u8350\uFF09").addOption("write", "\u9700\u8981\u91CD\u65B0\u5199\u7A3F").addOption("revise", "\u5728\u539F\u6587\u4E0A\u4FEE\u6539").setValue(this.plugin.settings.authoringPolicy).onChange(async (value) => {
         this.plugin.settings.authoringPolicy = value;
@@ -843,7 +769,7 @@ var ZzhubSettingTab = class extends import_obsidian.PluginSettingTab {
     try {
       this.snapshot = await loadPipelineWxSnapshot(this.plugin.settings);
       if (this.snapshot.ok) {
-        await this.plugin.refreshPipelineAccounts();
+        this.plugin.setPipelineAccounts(this.snapshot.accounts, this.snapshot.defaultAccount);
       }
       this.renderAccounts();
     } catch (e) {
@@ -882,7 +808,6 @@ var ZzhubSettingTab = class extends import_obsidian.PluginSettingTab {
       });
       return;
     }
-    void this.plugin.refreshPipelineAccounts();
     const nameOpts = { accounts: snap.accounts };
     const defaultSetting = new import_obsidian.Setting(this.accountsEl).setName("\u53D1\u5E03\u65F6\u9ED8\u8BA4\u4F7F\u7528").setDesc("\u4EC5\u5F71\u54CD\u672C\u63D2\u4EF6\u4E00\u952E\u53D1\u5E03\uFF0C\u4E0D\u4F1A\u6539 pipeline \u914D\u7F6E\u6587\u4EF6\u3002");
     defaultSetting.addDropdown((dd) => {
@@ -984,7 +909,6 @@ var DEFAULT_SETTINGS = {
   cliPath: "",
   workspaceRoot: "",
   defaultAccount: "default",
-  defaultTargets: "wechat",
   authoringPolicy: "format_only",
   reviewPolicy: "trust_user",
   extraPath: "",
@@ -1129,7 +1053,7 @@ var ZzhubPanelView = class extends import_obsidian2.ItemView {
       }
     }
     if (this.refreshBtn) {
-      this.refreshBtn.disabled = !cliOk || running;
+      this.refreshBtn.disabled = running;
     }
     if (!this.heroCard) return;
     this.heroCard.empty();
@@ -1316,14 +1240,17 @@ var ZzhubPipelinePlugin = class extends import_obsidian3.Plugin {
   getPipelineAccounts() {
     return this.pipelineAccounts;
   }
+  setPipelineAccounts(accounts, fallbackDefaultAccount) {
+    this.pipelineAccounts = accounts;
+    if (!this.settings.defaultAccount && fallbackDefaultAccount) {
+      this.settings.defaultAccount = fallbackDefaultAccount;
+    }
+  }
   /** 从 pipeline 刷新账号列表（含 name） */
   async refreshPipelineAccounts() {
     const snap = await loadPipelineWxSnapshot(this.settings);
     if (snap.ok) {
-      this.pipelineAccounts = snap.accounts;
-      if (snap.defaultAccount) {
-        this.settings.defaultAccount = snap.defaultAccount;
-      }
+      this.setPipelineAccounts(snap.accounts, snap.defaultAccount);
     }
     return this.pipelineAccounts;
   }
@@ -1461,14 +1388,18 @@ var ZzhubPipelinePlugin = class extends import_obsidian3.Plugin {
         console.error(e);
       }
     }
-    await this.onActiveNoteChange();
+    await this.onActiveNoteChange({ force: true });
   }
   async onPanelRefresh() {
     await this.ensureCliProbed(true);
     await this.refreshStatusForActiveNote({ quiet: false });
   }
-  async onActiveNoteChange() {
+  async onActiveNoteChange(opts) {
     const file = this.activeMdFile();
+    const nextPath = file?.path ?? null;
+    if (!opts?.force && nextPath === (this.boundFile?.path ?? null)) {
+      return;
+    }
     this.boundFile = file;
     this.refreshSeq++;
     this.setCurrentTask(null, null);
@@ -1631,11 +1562,22 @@ var ZzhubPipelinePlugin = class extends import_obsidian3.Plugin {
         continue;
       }
       const stepName = actionLabel(next.action);
+      if (!ALLOWED_CLI_ACTIONS.has(next.action)) {
+        this.panelLog(`\u4E0D\u652F\u6301\u81EA\u52A8\u6267\u884C\u7684\u6B65\u9AA4\uFF1A${stepName}`, "error");
+        return;
+      }
+      const stepStatePath = next.params?.state_path || task.summary?.state_path || this.getRecordFor(file)?.statePath;
+      if (!stepStatePath) {
+        this.panelLog(`\u65E0\u6CD5\u6267\u884C${stepName}\uFF1A\u7F3A\u5C11\u4EFB\u52A1\u8DEF\u5F84\u3002`, "error");
+        return;
+      }
       this.panelLog(`\u6B63\u5728${stepName}\u2026`);
       this.renderPanel();
-      const result = await runSuggestedCommand(this.settings, next.command, {
-        timeoutMs: 3e5
-      });
+      const result = await runCli(
+        this.settings,
+        [next.action, "--state", stepStatePath, ...workspaceArgs(this.settings)],
+        { timeoutMs: 3e5 }
+      );
       if (!result.ok) {
         this.panelLog(this.shortErr(result.combined) || `${stepName}\u5931\u8D25`, "error");
         new import_obsidian3.Notice(`${stepName}\u5931\u8D25`);
@@ -1725,19 +1667,19 @@ var ZzhubPipelinePlugin = class extends import_obsidian3.Plugin {
         bodyPath,
         title,
         account,
-        intentText
+        intentText,
+        existingDraftMediaId: rec?.draftId
       });
-      if (rec?.draftId) {
-        const wh = payload.workflow_handoff;
-        wh.explicit_constraints = [
-          ...wh.explicit_constraints || [],
-          `existing_draft_media_id=${rec.draftId}`
-        ];
+      const handoff = await writeHandoffFile(payload);
+      let result;
+      try {
+        const args = ["ingest-handoff", "--file", handoff.file, ...workspaceArgs(this.settings)];
+        this.panelLog(isRepublish ? "\u6B63\u5728\u521B\u5EFA\u91CD\u65B0\u53D1\u5E03\u4EFB\u52A1\u2026" : "\u6B63\u5728\u521B\u5EFA\u53D1\u5E03\u4EFB\u52A1\u2026");
+        result = await runCli(this.settings, args, { timeoutMs: 12e4 });
+      } finally {
+        await removeHandoffDir(handoff.dir).catch(() => {
+        });
       }
-      const handoffPath = await writeHandoffFile(payload);
-      const args = ["ingest-handoff", "--file", handoffPath, ...workspaceArgs(this.settings)];
-      this.panelLog(isRepublish ? "\u6B63\u5728\u521B\u5EFA\u91CD\u65B0\u53D1\u5E03\u4EFB\u52A1\u2026" : "\u6B63\u5728\u521B\u5EFA\u53D1\u5E03\u4EFB\u52A1\u2026");
-      const result = await runCli(this.settings, args, { timeoutMs: 12e4 });
       if (!result.ok) {
         this.panelLog(this.shortErr(result.combined) || "\u521B\u5EFA\u4EFB\u52A1\u5931\u8D25", "error");
         new import_obsidian3.Notice("\u521B\u5EFA\u53D1\u5E03\u4EFB\u52A1\u5931\u8D25");
@@ -1832,16 +1774,6 @@ var ZzhubPipelinePlugin = class extends import_obsidian3.Plugin {
         this.renderPanel();
         return;
       }
-      const taskTitle = task.summary?.metadata?.title || "";
-      const base = file.basename;
-      if (taskTitle && taskTitle !== base && !taskTitle.includes(base) && !base.includes(taskTitle) && rec.statePath?.includes("test-ob-zzhub") && !notePath.includes("test-ob-zzhub")) {
-        delete this.settings.notes[notePath];
-        await this.saveSettings();
-        this.setCurrentTask(null, null);
-        this.renderPanel();
-        if (!opts?.quiet) this.panelLog("\u5DF2\u6E05\u9664\u4E0E\u5F53\u524D\u7B14\u8BB0\u4E0D\u5339\u914D\u7684\u65E7\u53D1\u5E03\u8BB0\u5F55", "ok");
-        return;
-      }
       this.setCurrentTask(task, notePath);
       if (task.summary?.state_path && task.summary.state_path !== rec.statePath) {
         this.upsertRecord(notePath, {
@@ -1898,7 +1830,7 @@ var ZzhubPipelinePlugin = class extends import_obsidian3.Plugin {
     this.renderPanel();
   }
   /**
-   * 自动安装 @zzclub/pipeline（需 bun 或 npm）。
+   * 自动安装 @akairos/pipeline（需 bun 或 npm）。
    * 返回是否安装成功且 probe 通过。
    */
   async installCli(onLog) {
@@ -1913,11 +1845,9 @@ var ZzhubPipelinePlugin = class extends import_obsidian3.Plugin {
       return false;
     }
     log("\u5B89\u88C5\u547D\u4EE4\u5B8C\u6210\uFF0C\u6B63\u5728\u68C0\u6D4B\u2026");
-    if (!this.settings.cliPath) {
-    }
     this.cliProbe = await probeCli(this.settings);
     if (this.cliProbe.ok) {
-      if (this.cliProbe.path.includes("/")) {
+      if ((0, import_path4.isAbsolute)(this.cliProbe.path)) {
         this.settings.cliPath = this.cliProbe.path;
         await this.saveSettings();
       }

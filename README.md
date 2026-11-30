@@ -28,7 +28,7 @@
 - **一键发布 / 重新发布**（自动跑完 prepare → render → publish）
 - 发布记录记在插件本地（不往笔记 frontmatter 里塞一堆字段）
 - 多公众号：从本机 pipeline 配置读取，显示 `name`（如「我的主号」）
-- 设置页：环境检测、账号展示和 CLI 路径配置；当前安装按钮的旧包名限制见下文
+- 设置页：环境检测、一键安装 `@akairos/pipeline`、账号展示和 CLI 路径配置
 
 ---
 
@@ -71,7 +71,7 @@ bun add -g @akairos/pipeline
 npm install -g @akairos/pipeline
 ```
 
-CLI 仍需要 Bun 运行，npm 只负责安装。当前插件源码的“一键安装”和复制安装命令仍使用旧包名 `@zzclub/pipeline`；请先在终端按上述命令安装当前包，再在插件中检测环境或指定 `zzp` 路径。本文更新不代表已修复或发布新的 Obsidian 插件版本。
+CLI 仍需要 Bun 运行，npm 只负责安装。也可以在插件设置页点「一键安装」自动全局安装 `@akairos/pipeline`。
 
 确认：
 
@@ -167,7 +167,7 @@ zzhub_intent: 发大号   # 可选，发布意图文案
 
 | 项 | 说明 |
 |----|------|
-| 检测环境 / 一键安装 | 检测已有 CLI；当前安装按钮仍指向旧包名，建议手动安装 `@akairos/pipeline` |
+| 检测环境 / 一键安装 | 检测已有 CLI 或自动全局安装 `@akairos/pipeline` |
 | 公众号账号 | **只读**展示 pipeline 里的账号与 `name` |
 | 发布时默认使用 | 仅本插件使用的默认账号（不改配置文件） |
 | 发布工具路径 | 若 PATH 找不到，可填 `zzhub-pipeline` 绝对路径 |

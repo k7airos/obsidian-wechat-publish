@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "fs/promises";
+import { mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -9,9 +9,15 @@ export interface HandoffDraft {
   title: string;
   account: string;
   intentText: string;
+  existingDraftMediaId?: string;
   contentForm?: "article" | "newspic";
   authoringPolicy?: ZzhubSettings["authoringPolicy"];
   reviewPolicy?: ZzhubSettings["reviewPolicy"];
+}
+
+export interface HandoffFileHandle {
+  dir: string;
+  file: string;
 }
 
 /**
@@ -22,26 +28,40 @@ export function buildWorkflowHandoffPayload(
   settings: ZzhubSettings,
   draft: HandoffDraft,
 ): Record<string, unknown> {
+  const workflowHandoff: Record<string, unknown> = {
+    mode: "new",
+    content_form: draft.contentForm ?? "article",
+    body_path: draft.bodyPath,
+    target_account: draft.account || settings.defaultAccount || "default",
+    title: draft.title,
+    user_intent_text: draft.intentText,
+    authoring_policy: draft.authoringPolicy ?? settings.authoringPolicy,
+    review_policy: draft.reviewPolicy ?? settings.reviewPolicy,
+    research_policy: "skip",
+  };
+  const existingDraftId = draft.existingDraftMediaId?.trim();
+  if (existingDraftId) {
+    workflowHandoff.existing_draft_media_id = existingDraftId;
+  }
   return {
-    workflow_handoff: {
-      mode: "new",
-      content_form: draft.contentForm ?? "article",
-      body_path: draft.bodyPath,
-      target_account: draft.account || settings.defaultAccount || "default",
-      title: draft.title,
-      user_intent_text: draft.intentText,
-      authoring_policy: draft.authoringPolicy ?? settings.authoringPolicy,
-      review_policy: draft.reviewPolicy ?? settings.reviewPolicy,
-      research_policy: "skip",
-    },
+    workflow_handoff: workflowHandoff,
   };
 }
 
-export async function writeHandoffFile(payload: Record<string, unknown>): Promise<string> {
+export async function writeHandoffFile(
+  payload: Record<string, unknown>,
+): Promise<HandoffFileHandle> {
   const dir = await mkdtemp(join(tmpdir(), "zzhub-ob-"));
   const file = join(dir, "handoff.json");
-  await writeFile(file, JSON.stringify(payload, null, 2), "utf8");
-  return file;
+  await writeFile(file, JSON.stringify(payload, null, 2), {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  return { dir, file };
+}
+
+export async function removeHandoffDir(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true });
 }
 
 /**

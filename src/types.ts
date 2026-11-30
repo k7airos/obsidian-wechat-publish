@@ -7,8 +7,6 @@ export interface ZzhubSettings {
   workspaceRoot: string;
   /** Default wx account key, e.g. default | ancientone */
   defaultAccount: string;
-  /** Comma-separated targets for new tasks, e.g. wechat */
-  defaultTargets: string;
   /**
    * workflow_handoff.authoring_policy for current-note enqueue.
    * format_only is correct when the note body is already final.
@@ -40,7 +38,6 @@ export const DEFAULT_SETTINGS: ZzhubSettings = {
   cliPath: "",
   workspaceRoot: "",
   defaultAccount: "default",
-  defaultTargets: "wechat",
   authoringPolicy: "format_only",
   reviewPolicy: "trust_user",
   extraPath: "",

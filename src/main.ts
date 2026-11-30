@@ -1,22 +1,23 @@
 import { Notice, Plugin, TFile, normalizePath } from "obsidian";
-import { join } from "path";
+import { isAbsolute, join } from "path";
 
 import {
   installPipelineCli,
   parseJsonFromOutput,
   probeCli,
   runCli,
-  runSuggestedCommand,
   workspaceArgs,
   type CliProbe,
 } from "./cli";
 import {
   buildWorkflowHandoffPayload,
   displayTitleFromCache,
+  removeHandoffDir,
   resolveNoteTitle,
   writeHandoffFile,
 } from "./handoff";
 import {
+  ALLOWED_CLI_ACTIONS,
   actionLabel,
   canAutoAdvance,
   friendlyStopMessage,
@@ -124,15 +125,18 @@ export default class ZzhubPipelinePlugin extends Plugin {
     return this.pipelineAccounts;
   }
 
+  setPipelineAccounts(accounts: PipelineWxAccount[], fallbackDefaultAccount?: string): void {
+    this.pipelineAccounts = accounts;
+    if (!this.settings.defaultAccount && fallbackDefaultAccount) {
+      this.settings.defaultAccount = fallbackDefaultAccount;
+    }
+  }
+
   /** 从 pipeline 刷新账号列表（含 name） */
   async refreshPipelineAccounts(): Promise<PipelineWxAccount[]> {
     const snap = await loadPipelineWxSnapshot(this.settings);
     if (snap.ok) {
-      this.pipelineAccounts = snap.accounts;
-      // 同步默认账号（若插件未单独指定）
-      if (snap.defaultAccount) {
-        this.settings.defaultAccount = snap.defaultAccount;
-      }
+      this.setPipelineAccounts(snap.accounts, snap.defaultAccount);
     }
     return this.pipelineAccounts;
   }
@@ -302,7 +306,7 @@ export default class ZzhubPipelinePlugin extends Plugin {
         console.error(e);
       }
     }
-    await this.onActiveNoteChange();
+    await this.onActiveNoteChange({ force: true });
   }
 
   async onPanelRefresh(): Promise<void> {
@@ -310,8 +314,12 @@ export default class ZzhubPipelinePlugin extends Plugin {
     await this.refreshStatusForActiveNote({ quiet: false });
   }
 
-  async onActiveNoteChange(): Promise<void> {
+  async onActiveNoteChange(opts?: { force?: boolean }): Promise<void> {
     const file = this.activeMdFile();
+    const nextPath = file?.path ?? null;
+    if (!opts?.force && nextPath === (this.boundFile?.path ?? null)) {
+      return;
+    }
     this.boundFile = file;
     this.refreshSeq++; // 取消进行中的旧 refresh
 
@@ -498,11 +506,25 @@ export default class ZzhubPipelinePlugin extends Plugin {
       }
 
       const stepName = actionLabel(next.action);
+      if (!ALLOWED_CLI_ACTIONS.has(next.action)) {
+        this.panelLog(`不支持自动执行的步骤：${stepName}`, "error");
+        return;
+      }
+      const stepStatePath =
+        next.params?.state_path ||
+        task.summary?.state_path ||
+        this.getRecordFor(file)?.statePath;
+      if (!stepStatePath) {
+        this.panelLog(`无法执行${stepName}：缺少任务路径。`, "error");
+        return;
+      }
       this.panelLog(`正在${stepName}…`);
       this.renderPanel();
-      const result = await runSuggestedCommand(this.settings, next.command!, {
-        timeoutMs: 300_000,
-      });
+      const result = await runCli(
+        this.settings,
+        [next.action, "--state", stepStatePath, ...workspaceArgs(this.settings)],
+        { timeoutMs: 300_000 },
+      );
       if (!result.ok) {
         this.panelLog(this.shortErr(result.combined) || `${stepName}失败`, "error");
         new Notice(`${stepName}失败`);
@@ -617,19 +639,18 @@ export default class ZzhubPipelinePlugin extends Plugin {
         title,
         account,
         intentText,
+        existingDraftMediaId: rec?.draftId,
       });
-      if (rec?.draftId) {
-        const wh = payload.workflow_handoff as Record<string, unknown>;
-        wh.explicit_constraints = [
-          ...((wh.explicit_constraints as string[]) || []),
-          `existing_draft_media_id=${rec.draftId}`,
-        ];
-      }
 
-      const handoffPath = await writeHandoffFile(payload);
-      const args = ["ingest-handoff", "--file", handoffPath, ...workspaceArgs(this.settings)];
-      this.panelLog(isRepublish ? "正在创建重新发布任务…" : "正在创建发布任务…");
-      const result = await runCli(this.settings, args, { timeoutMs: 120_000 });
+      const handoff = await writeHandoffFile(payload);
+      let result;
+      try {
+        const args = ["ingest-handoff", "--file", handoff.file, ...workspaceArgs(this.settings)];
+        this.panelLog(isRepublish ? "正在创建重新发布任务…" : "正在创建发布任务…");
+        result = await runCli(this.settings, args, { timeoutMs: 120_000 });
+      } finally {
+        await removeHandoffDir(handoff.dir).catch(() => {});
+      }
       if (!result.ok) {
         this.panelLog(this.shortErr(result.combined) || "创建任务失败", "error");
         new Notice("创建发布任务失败");
@@ -741,25 +762,6 @@ export default class ZzhubPipelinePlugin extends Plugin {
         return;
       }
 
-      // 任务标题/目录与笔记无关 → 当作脏关联，清掉记录
-      const taskTitle = task.summary?.metadata?.title || "";
-      const base = file.basename;
-      if (
-        taskTitle &&
-        taskTitle !== base &&
-        !taskTitle.includes(base) &&
-        !base.includes(taskTitle) &&
-        rec.statePath?.includes("test-ob-zzhub") &&
-        !notePath.includes("test-ob-zzhub")
-      ) {
-        delete this.settings.notes[notePath];
-        await this.saveSettings();
-        this.setCurrentTask(null, null);
-        this.renderPanel();
-        if (!opts?.quiet) this.panelLog("已清除与当前笔记不匹配的旧发布记录", "ok");
-        return;
-      }
-
       this.setCurrentTask(task, notePath);
 
       // 只同步 statePath，不在 refresh 里改 published
@@ -824,7 +826,7 @@ export default class ZzhubPipelinePlugin extends Plugin {
   }
 
   /**
-   * 自动安装 @zzclub/pipeline（需 bun 或 npm）。
+   * 自动安装 @akairos/pipeline（需 bun 或 npm）。
    * 返回是否安装成功且 probe 通过。
    */
   async installCli(onLog?: (line: string) => void): Promise<boolean> {
@@ -839,14 +841,10 @@ export default class ZzhubPipelinePlugin extends Plugin {
       return false;
     }
     log("安装命令完成，正在检测…");
-    // 安装后常见路径
-    if (!this.settings.cliPath) {
-      // 不强制写死，probe 会扫 ~/.bun/bin
-    }
     this.cliProbe = await probeCli(this.settings);
     if (this.cliProbe.ok) {
       // 若检测到绝对路径，写入设置方便下次
-      if (this.cliProbe.path.includes("/")) {
+      if (isAbsolute(this.cliProbe.path)) {
         this.settings.cliPath = this.cliProbe.path;
         await this.saveSettings();
       }

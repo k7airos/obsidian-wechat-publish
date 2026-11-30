@@ -1,6 +1,6 @@
 {
   "name": "obsidian-wechat-publish",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Obsidian plugin: one-click publish notes to WeChat Official Account drafts via zzhub-pipeline CLI",
   "scripts": {
